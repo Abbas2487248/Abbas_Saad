@@ -53,15 +53,30 @@ jobs:
           '
 
           docker exec -d kali-desktop bash -lc '
+            set -e
             tigervncserver :1 -geometry 1280x720 -depth 24 \
-              -localhost yes -SecurityTypes None
-            exec websockify --web=/usr/share/novnc/ 6080 127.0.0.1:5901
+              -rfbport 5901 -localhost yes -SecurityTypes None
+            exec websockify --heartbeat=30 --web=/usr/share/novnc/ 6080 127.0.0.1:5901
           '
 
-          sleep 10
-          docker exec kali-desktop bash -lc \
-            'curl -fsS http://127.0.0.1:6080/vnc.html -o /dev/null'
-          echo "Kali desktop and noVNC are responding."
+          sleep 5
+          docker exec kali-desktop bash -lc '
+            echo "Checking VNC port 5901..."
+            for i in $(seq 1 20); do
+              if timeout 1 bash -c "</dev/tcp/127.0.0.1/5901" 2>/dev/null; then
+                break
+              fi
+              sleep 1
+            done
+            timeout 2 bash -c "</dev/tcp/127.0.0.1/5901" || {
+              echo "VNC server is not listening on port 5901"
+              tigervncserver -list || true
+              cat /root/.vnc/*.log 2>/dev/null || true
+              exit 1
+            }
+            curl -fsS http://127.0.0.1:6080/vnc.html -o /dev/null
+            echo "VNC and noVNC checks passed."
+          '
 
       - name: Download Cloudflared from Abbas_Saad release mirror
         run: |
@@ -121,7 +136,7 @@ jobs:
             exit 1
           fi
 
-          DESKTOP_URL="${PUBLIC_URL}/vnc.html?autoconnect=true&resize=remote"
+          DESKTOP_URL="${PUBLIC_URL}/vnc.html?autoconnect=true&resize=remote&path=websockify"
           {
             echo "## Kali Linux Cloud Desktop"
             echo
