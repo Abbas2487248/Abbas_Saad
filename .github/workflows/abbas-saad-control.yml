@@ -1,0 +1,63 @@
+name: ABBAS SAAD - Desktop Controls
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Choose what to do with the Kali desktop session"
+        required: true
+        type: choice
+        options:
+          - status
+          - stop
+          - start
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Control Kali desktop session
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          API="https://api.github.com/repos/${REPOSITORY}"
+          HEADER="Authorization: Bearer ${GH_TOKEN}"
+
+          if [ "${ACTION}" = "start" ]; then
+            curl -fsS -X POST "${API}/actions/workflows/kali-desktop.yml/dispatches" \
+              -H "${HEADER}" -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -d '{"ref":"main"}'
+            echo "Start request sent. Open the Kali Linux Cloud Desktop workflow to follow progress."
+            exit 0
+          fi
+
+          RUNS=$(curl -fsS "${API}/actions/workflows/kali-desktop.yml/runs?per_page=30" \
+            -H "${HEADER}" -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28")
+
+          if [ "${ACTION}" = "status" ]; then
+            echo "${RUNS}" | jq -r '.workflow_runs[] | "Run #\(.run_number): \(.status) / \(.conclusion // "running") — \(.html_url)"' | head -n 20
+            exit 0
+          fi
+
+          IDS=$(echo "${RUNS}" | jq -r '.workflow_runs[] | select(.status == "in_progress" or .status == "queued") | .id')
+          if [ -z "${IDS}" ]; then
+            echo "No active Kali desktop session was found."
+            exit 0
+          fi
+
+          while IFS= read -r RUN_ID; do
+            [ -z "${RUN_ID}" ] && continue
+            curl -fsS -X POST "${API}/actions/runs/${RUN_ID}/cancel" \
+              -H "${HEADER}" -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" >/dev/null
+            echo "Cancellation requested for run ${RUN_ID}."
+          done <<< "${IDS}"
