@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           docker exec kali-desktop bash -lc '
-            mkdir -p /root/.vnc
+            mkdir -p /root/.config/tigervnc
             touch /root/.Xresources /root/.Xauthority
             printf "%s\n" \
               "#!/bin/sh" \
@@ -48,13 +48,14 @@ jobs:
               "unset DBUS_SESSION_BUS_ADDRESS" \
               "xrdb /root/.Xresources" \
               "exec dbus-launch --exit-with-session startxfce4" \
-              > /root/.vnc/xstartup
-            chmod +x /root/.vnc/xstartup
+              > /root/.config/tigervnc/xstartup
+            chmod +x /root/.config/tigervnc/xstartup
           '
 
           docker exec -d kali-desktop bash -lc '
             set -e
             tigervncserver :1 -geometry 1280x720 -depth 24 \
+              -xstartup /root/.config/tigervnc/xstartup \
               -rfbport 5901 -localhost yes -SecurityTypes None
             exec websockify --heartbeat=30 --web=/usr/share/novnc/ 6080 127.0.0.1:5901
           '
@@ -71,6 +72,7 @@ jobs:
             timeout 2 bash -c "</dev/tcp/127.0.0.1/5901" || {
               echo "VNC server is not listening on port 5901"
               tigervncserver -list || true
+              cat /root/.config/tigervnc/*.log 2>/dev/null || true
               cat /root/.vnc/*.log 2>/dev/null || true
               exit 1
             }
