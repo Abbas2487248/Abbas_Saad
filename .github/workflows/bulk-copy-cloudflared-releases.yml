@@ -1,0 +1,145 @@
+name: Bulk copy Cloudflare cloudflared releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: "Maximum number of incomplete releases to copy (start with 1 or 2)"
+        required: true
+        default: "2"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cloudflared-bulk-copy
+  cancel-in-progress: false
+
+jobs:
+  bulk-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Copy next incomplete releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: cloudflare/cloudflared
+          TARGET_REPO: Abbas2487248/Abbas_Saad
+          BATCH_SIZE: ${{ inputs.batch_size }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          COPIED=0
+          SEEN=0
+
+          echo "Loading all source release tags..."
+          gh api --paginate "repos/$SOURCE_REPO/releases?per_page=100" --jq '.[].tag_name' > "$WORK/tags.txt"
+
+          while IFS= read -r TAG; do
+            [[ -n "$TAG" ]] || continue
+
+            # The newest release was already copied and verified separately.
+            if [[ "$TAG" == "2026.12.0" ]]; then
+              echo "Already handled separately; skipping $TAG"
+              continue
+            fi
+
+            META="$WORK/release.json"
+            NOTES="$WORK/notes.md"
+            gh api "repos/$SOURCE_REPO/releases/tags/$TAG" > "$META"
+
+            SOURCE_COUNT="$(jq '.assets | length' "$META")"
+            TARGET_JSON="$WORK/target.json"
+
+            if gh api "repos/$TARGET_REPO/releases/tags/$TAG" > "$TARGET_JSON" 2>/dev/null; then
+              TARGET_COUNT="$(jq '.assets | length' "$TARGET_JSON")"
+              if [[ "$TARGET_COUNT" -eq "$SOURCE_COUNT" ]]; then
+                echo "Already complete ($TARGET_COUNT/$SOURCE_COUNT assets): $TAG"
+                continue
+              fi
+              echo "Resuming $TAG (target has $TARGET_COUNT/$SOURCE_COUNT assets)"
+            else
+              echo "Target release does not exist yet: $TAG"
+            fi
+
+            SEEN=$((SEEN + 1))
+            if [[ "$SEEN" -gt "$BATCH_SIZE" ]]; then
+              break
+            fi
+
+            TITLE="$(jq -r '.name // .tag_name' "$META")"
+            jq -r '.body // ""' "$META" > "$NOTES"
+            DRAFT="$(jq -r '.draft' "$META")"
+            PRERELEASE="$(jq -r '.prerelease' "$META")"
+
+            if ! gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+              FLAGS=()
+              [[ "$DRAFT" == "true" ]] && FLAGS+=(--draft)
+              [[ "$PRERELEASE" == "true" ]] && FLAGS+=(--prerelease)
+              gh release create "$TAG" --repo "$TARGET_REPO" --verify-tag --title "$TITLE" --notes-file "$NOTES" "${FLAGS[@]}"
+            fi
+
+            EXISTING="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq '.assets[].name' 2>/dev/null || true)"
+
+            while IFS= read -r ASSET; do
+              NAME="$(jq -r '.name' <<< "$ASSET")"
+              URL="$(jq -r '.browser_download_url' <<< "$ASSET")"
+              SIZE="$(jq -r '.size' <<< "$ASSET")"
+
+              if grep -Fxq -- "$NAME" <<< "$EXISTING"; then
+                echo "Already uploaded; skipping: $NAME"
+                continue
+              fi
+
+              if [[ "$NAME" == */* || "$NAME" == "." || "$NAME" == ".." ]]; then
+                echo "::error::Unexpected asset filename: $NAME"
+                exit 1
+              fi
+
+              FILE="$WORK/$NAME"
+              echo "Downloading $TAG / $NAME ($SIZE bytes)"
+              curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "$URL" --output "$FILE"
+
+              ACTUAL_SIZE="$(stat -c '%s' "$FILE")"
+              if [[ "$ACTUAL_SIZE" != "$SIZE" ]]; then
+                echo "::error::Size mismatch for $NAME: expected $SIZE, got $ACTUAL_SIZE"
+                exit 1
+              fi
+
+              DIGEST="$(jq -r '.digest // empty' <<< "$ASSET")"
+              if [[ "$DIGEST" == sha256:* ]]; then
+                ACTUAL_DIGEST="sha256:$(sha256sum "$FILE" | cut -d ' ' -f 1)"
+                if [[ "$ACTUAL_DIGEST" != "$DIGEST" ]]; then
+                  echo "::error::SHA256 mismatch for $NAME"
+                  exit 1
+                fi
+              fi
+
+              gh release upload "$TAG" "$FILE" --repo "$TARGET_REPO"
+              EXISTING="$(printf '%s\n%s' "$EXISTING" "$NAME")"
+              rm -f "$FILE"
+              echo "Uploaded and verified: $TAG / $NAME"
+            done < <(jq -c '.assets[]' "$META")
+
+            TARGET_COUNT="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq '.assets | length')"
+            if [[ "$TARGET_COUNT" -ne "$SOURCE_COUNT" ]]; then
+              echo "::error::Asset count mismatch for $TAG: source=$SOURCE_COUNT target=$TARGET_COUNT"
+              exit 1
+            fi
+
+            echo "SUCCESS: $TAG copied with $TARGET_COUNT/$SOURCE_COUNT assets."
+            COPIED=$((COPIED + 1))
+          done < "$WORK/tags.txt"
+
+          echo "Batch finished. Releases copied in this run: $COPIED"
+          if [[ "$COPIED" -eq 0 ]]; then
+            echo "No incomplete releases were copied in this batch."
+          fi
