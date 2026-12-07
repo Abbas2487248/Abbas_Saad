@@ -1,0 +1,109 @@
+name: Copy Cloudflare cloudflared release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Exact cloudflared release tag to copy (example: 2026.12.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copy-cloudflared-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  copy-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Copy release and all assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: cloudflare/cloudflared
+          TARGET_REPO: Abbas2487248/Abbas_Saad
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid tag format"
+            exit 1
+          fi
+
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          META="$WORK/release.json"
+          NOTES="$WORK/notes.md"
+
+          echo "Reading source release $TAG"
+          gh api "repos/$SOURCE_REPO/releases/tags/$TAG" > "$META"
+          TITLE="$(jq -r '.name // .tag_name' "$META")"
+          jq -r '.body // ""' "$META" > "$NOTES"
+          DRAFT="$(jq -r '.draft' "$META")"
+          PRERELEASE="$(jq -r '.prerelease' "$META")"
+          SOURCE_COUNT="$(jq '.assets | length' "$META")"
+
+          if [[ "$SOURCE_COUNT" -eq 0 ]]; then
+            echo "This release has no attached assets; copying its release entry only."
+          fi
+
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "Target release already exists; keeping it and resuming missing assets."
+          else
+            FLAGS=()
+            [[ "$DRAFT" == "true" ]] && FLAGS+=(--draft)
+            [[ "$PRERELEASE" == "true" ]] && FLAGS+=(--prerelease)
+            gh release create "$TAG"               --repo "$TARGET_REPO"               --verify-tag               --title "$TITLE"               --notes-file "$NOTES"               "${FLAGS[@]}"
+          fi
+
+          EXISTING="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq '.assets[].name' 2>/dev/null || true)"
+          INDEX=0
+
+          while IFS= read -r ASSET; do
+            NAME="$(jq -r '.name' <<< "$ASSET")"
+            URL="$(jq -r '.browser_download_url' <<< "$ASSET")"
+            SIZE="$(jq -r '.size' <<< "$ASSET")"
+
+            if grep -Fxq -- "$NAME" <<< "$EXISTING"; then
+              echo "Already uploaded; skipping: $NAME"
+              continue
+            fi
+
+            INDEX=$((INDEX + 1))
+            FILE="$WORK/$INDEX-asset"
+            echo "Downloading $NAME ($SIZE bytes)"
+            curl --fail --location --silent --show-error               --retry 5 --retry-all-errors --retry-delay 3               "$URL" --output "$FILE"
+
+            ACTUAL_SIZE="$(stat -c '%s' "$FILE")"
+            if [[ "$ACTUAL_SIZE" != "$SIZE" ]]; then
+              echo "::error::Size mismatch for $NAME: expected $SIZE, got $ACTUAL_SIZE"
+              exit 1
+            fi
+
+            DIGEST="$(jq -r '.digest // empty' <<< "$ASSET")"
+            if [[ "$DIGEST" == sha256:* ]]; then
+              ACTUAL_DIGEST="sha256:$(sha256sum "$FILE" | cut -d ' ' -f 1)"
+              if [[ "$ACTUAL_DIGEST" != "$DIGEST" ]]; then
+                echo "::error::SHA256 mismatch for $NAME"
+                exit 1
+              fi
+            fi
+
+            gh release upload "$TAG" "$FILE#$NAME" --repo "$TARGET_REPO"
+            EXISTING="$(printf '%s\n%s' "$EXISTING" "$NAME")"
+            rm -f "$FILE"
+            echo "Uploaded and verified size: $NAME"
+          done < <(jq -c '.assets[]' "$META")
+
+          TARGET_COUNT="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq '.assets | length')"
+          if [[ "$TARGET_COUNT" -ne "$SOURCE_COUNT" ]]; then
+            echo "::error::Asset count mismatch: source=$SOURCE_COUNT target=$TARGET_COUNT"
+            exit 1
+          fi
+
+          echo "SUCCESS: $TAG copied with $TARGET_COUNT/$SOURCE_COUNT assets."
