@@ -3,100 +3,17 @@ name: Kali Linux Cloud Desktop
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   kali-desktop:
     runs-on: ubuntu-latest
     timeout-minutes: 360
-
     steps:
       - name: Checkout Abbas_Saad repository
         uses: actions/checkout@v4
-
-      - name: Verify bundled noVNC source
-        run: |
-          set -euo pipefail
-          test -f vendor/noVNC/vnc.html || {
-            echo "noVNC source is missing. Run the Sync noVNC Full Source workflow first."
-            exit 1
-          }
-          test -f vendor/noVNC/LICENSE.txt
-          echo "Using bundled noVNC version: $(cat vendor/noVNC/VERSION 2>/dev/null || echo unknown)"
-
-      - name: Start Kali container
-        run: |
-          set -euo pipefail
-          docker pull kalilinux/kali-rolling
-          docker run -d --name kali-desktop --shm-size=2g \
-            -p 127.0.0.1:6080:6080 \
-            kalilinux/kali-rolling sleep infinity
-
-      - name: Copy bundled noVNC into Kali container
-        run: |
-          set -euo pipefail
-          docker cp vendor/noVNC/. kali-desktop:/opt/noVNC/
-
-      - name: Install Kali desktop and tools
-        run: |
-          set -euo pipefail
-          docker exec kali-desktop bash -lc '
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update
-            apt-get install -y --no-install-recommends \
-              kali-linux-core xfce4 xfce4-terminal \
-              tigervnc-standalone-server websockify \
-              dbus-x11 x11-xserver-utils \
-              firefox-esr \
-              python3 python3-pip python3-venv \
-              php-cli php-curl php-mysql php-mbstring php-xml \
-              git curl wget nano vim unzip zip \
-              nmap sqlmap net-tools procps
-            apt-get clean
-            rm -rf /var/lib/apt/lists/*
-          '
-
-      - name: Configure and start Kali graphical desktop
-        run: |
-          set -euo pipefail
-          docker exec kali-desktop bash -lc '
-            mkdir -p /root/.config/tigervnc
-            touch /root/.Xresources /root/.Xauthority
-            printf "%s\n" \
-              "#!/bin/sh" \
-              "unset SESSION_MANAGER" \
-              "unset DBUS_SESSION_BUS_ADDRESS" \
-              "xrdb /root/.Xresources" \
-              "exec dbus-launch --exit-with-session startxfce4" \
-              > /root/.config/tigervnc/xstartup
-            chmod +x /root/.config/tigervnc/xstartup
-          '
-
-          docker exec -d kali-desktop bash -lc '
-            set -e
-            tigervncserver :1 -geometry 1280x720 -depth 24 \
-              -xstartup /root/.config/tigervnc/xstartup \
-              -rfbport 5901 -localhost yes -SecurityTypes None
-            exec websockify --heartbeat=30 --web=/opt/noVNC/ 6080 127.0.0.1:5901
-          '
-
-          sleep 5
-          docker exec kali-desktop bash -lc '
-            echo "Checking VNC port 5901..."
-            for i in $(seq 1 20); do
-              if timeout 1 bash -c "</dev/tcp/127.0.0.1/5901" 2>/dev/null; then
-                break
-              fi
-              sleep 1
-            done
-            timeout 2 bash -c "</dev/tcp/127.0.0.1/5901" || {
-              echo "VNC server is not listening on port 5901"
-              tigervncserver -list || true
-              cat /root/.config/tigervnc/*.log 2>/dev/null || true
-              cat /root/.vnc/*.log 2>/dev/null || true
-              exit 1
-            }
-            curl -fsS http://127.0.0.1:6080/vnc.html -o /dev/null
-            echo "VNC and noVNC checks passed."
-          '
 
       - name: Download Cloudflared from Abbas_Saad release mirror
         run: |
@@ -107,66 +24,77 @@ jobs:
           chmod +x cloudflared
           ./cloudflared --version
 
+      - name: Pull and start ABBAS SAAD Kali image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/abbas-saad-kali:latest
+        run: |
+          set -euo pipefail
+          IMAGE="${IMAGE,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker pull "$IMAGE"
+          docker run -d --name kali-desktop --shm-size=2g \
+            -p 127.0.0.1:6080:6080 \
+            "$IMAGE"
+          echo "Waiting for noVNC and VNC services..."
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:6080/vnc.html -o /dev/null; then
+              echo "Kali desktop and noVNC are ready."
+              break
+            fi
+            if [ "$i" -eq 40 ]; then
+              docker logs kali-desktop || true
+              echo "::error::Kali desktop did not become ready."
+              exit 1
+            fi
+            sleep 3
+          done
+
       - name: Start Cloudflare Quick Tunnel
         run: |
           set -euo pipefail
-
           PUBLIC_URL=""
           for attempt in 1 2 3 4; do
             echo "Requesting Cloudflare Quick Tunnel (attempt ${attempt}/4)..."
             rm -f /tmp/cloudflared.log /tmp/cloudflared.stdout
-
             nohup ./cloudflared tunnel \
               --url http://127.0.0.1:6080 \
               --no-autoupdate \
               --logfile /tmp/cloudflared.log \
               >/tmp/cloudflared.stdout 2>&1 &
-
             TUNNEL_PID=$!
             for i in $(seq 1 45); do
               PUBLIC_URL=$(grep -hoE 'https://[-a-z0-9]+\.trycloudflare\.com' \
                 /tmp/cloudflared.log /tmp/cloudflared.stdout 2>/dev/null | head -n 1 || true)
-              if [ -n "$PUBLIC_URL" ]; then
-                break
-              fi
-              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
-                break
-              fi
+              if [ -n "$PUBLIC_URL" ]; then break; fi
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
               sleep 2
             done
-
-            if [ -n "$PUBLIC_URL" ]; then
-              break
-            fi
-
+            if [ -n "$PUBLIC_URL" ]; then break; fi
             echo "Cloudflare did not issue a URL on attempt ${attempt}."
             cat /tmp/cloudflared.log 2>/dev/null || true
             cat /tmp/cloudflared.stdout 2>/dev/null || true
             kill "$TUNNEL_PID" 2>/dev/null || true
-
             if [ "$attempt" -lt 4 ]; then
               WAIT_SECONDS=$((attempt * 30))
               echo "Waiting ${WAIT_SECONDS}s before retrying..."
               sleep "$WAIT_SECONDS"
             fi
           done
-
           if [ -z "$PUBLIC_URL" ]; then
-            echo "::error::Cloudflare Quick Tunnel could not be provisioned after 4 attempts. Cloudflare may be rate-limiting requests (HTTP 429). Wait before trying again, or configure a named Cloudflare Tunnel."
+            echo "::error::Cloudflare Quick Tunnel could not be provisioned after 4 attempts."
             exit 1
           fi
-
           DESKTOP_URL="${PUBLIC_URL}/vnc.html?autoconnect=true&resize=remote&path=websockify"
           {
-            echo "## Kali Linux Cloud Desktop"
+            echo "## ABBAS SAAD — Kali Cloud Desktop"
             echo
             echo "[Open Kali Desktop](${DESKTOP_URL})"
             echo
-            echo "**Environment:** Kali Linux Rolling + XFCE4"
+            echo "**Image:** ghcr.io/${GITHUB_REPOSITORY_OWNER}/abbas-saad-kali:latest"
             echo
-            echo "**Tools:** Python 3, PHP, Git, Nmap, SQLmap, Firefox ESR"
+            echo "**Access:** temporary Cloudflare Quick Tunnel"
           } >> "$GITHUB_STEP_SUMMARY"
-
           echo "Kali Desktop URL: ${DESKTOP_URL}"
 
       - name: Keep desktop alive
