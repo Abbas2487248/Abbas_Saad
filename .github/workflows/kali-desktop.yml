@@ -9,6 +9,19 @@ jobs:
     timeout-minutes: 360
 
     steps:
+      - name: Checkout Abbas_Saad repository
+        uses: actions/checkout@v4
+
+      - name: Verify bundled noVNC source
+        run: |
+          set -euo pipefail
+          test -f vendor/noVNC/vnc.html || {
+            echo "noVNC source is missing. Run the Sync noVNC Full Source workflow first."
+            exit 1
+          }
+          test -f vendor/noVNC/LICENSE.txt
+          echo "Using bundled noVNC version: $(cat vendor/noVNC/VERSION 2>/dev/null || echo unknown)"
+
       - name: Start Kali container
         run: |
           set -euo pipefail
@@ -16,6 +29,11 @@ jobs:
           docker run -d --name kali-desktop --shm-size=2g \
             -p 127.0.0.1:6080:6080 \
             kalilinux/kali-rolling sleep infinity
+
+      - name: Copy bundled noVNC into Kali container
+        run: |
+          set -euo pipefail
+          docker cp vendor/noVNC/. kali-desktop:/opt/noVNC/
 
       - name: Install Kali desktop and tools
         run: |
@@ -25,7 +43,7 @@ jobs:
             apt-get update
             apt-get install -y --no-install-recommends \
               kali-linux-core xfce4 xfce4-terminal \
-              tigervnc-standalone-server novnc websockify \
+              tigervnc-standalone-server websockify \
               dbus-x11 x11-xserver-utils \
               firefox-esr \
               python3 python3-pip python3-venv \
@@ -57,7 +75,7 @@ jobs:
             tigervncserver :1 -geometry 1280x720 -depth 24 \
               -xstartup /root/.config/tigervnc/xstartup \
               -rfbport 5901 -localhost yes -SecurityTypes None
-            exec websockify --heartbeat=30 --web=/usr/share/novnc/ 6080 127.0.0.1:5901
+            exec websockify --heartbeat=30 --web=/opt/noVNC/ 6080 127.0.0.1:5901
           '
 
           sleep 5
