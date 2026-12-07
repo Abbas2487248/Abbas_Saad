@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090f1e">
+  <meta name="description" content="ABBAS SAAD cloud desktop control panel">
+  <title>ABBAS SAAD — Cloud Desktop</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="ABBAS SAAD home">
+        <span class="brand-mark">AS</span>
+        <span><strong>ABBAS SAAD</strong><small>CLOUD DESKTOP</small></span>
+      </a>
+      <a class="github-link" href="https://github.com/Abbas2487248/Abbas_Saad" target="_blank" rel="noopener">GitHub ↗</a>
+    </header>
+
+    <section class="hero">
+      <div class="eyebrow"><span class="pulse"></span> PERSONAL CLOUD WORKSPACE</div>
+      <h1>Your workspace.<br><span>Anywhere.</span></h1>
+      <p class="intro">شغّل سطح مكتب Kali Linux السحابي واتصل به من المتصفح.</p>
+      <div class="status-card">
+        <div><span class="label">DESKTOP WORKFLOW</span><strong id="statusText">تحقق من حالة الجلسة عبر GitHub Actions</strong></div>
+        <a class="status-link" href="https://github.com/Abbas2487248/Abbas_Saad/actions/workflows/kali-desktop.yml" target="_blank" rel="noopener">عرض الحالة ↗</a>
+      </div>
+    </section>
+
+    <section class="actions" aria-label="Desktop controls">
+      <article class="action-card primary">
+        <div class="icon">▶</div><h2>تشغيل Kali Linux</h2>
+        <p>ابدأ جلسة سطح المكتب. بعد نجاح التشغيل انسخ رابط noVNC من ملخص Workflow.</p>
+        <a class="button button-primary" href="https://github.com/Abbas2487248/Abbas_Saad/actions/workflows/kali-desktop.yml" target="_blank" rel="noopener">فتح صفحة التشغيل</a>
+      </article>
+      <article class="action-card">
+        <div class="icon">■</div><h2>إيقاف الجلسة</h2>
+        <p>أرسل أمر إيقاف للجلسة النشطة من خلال Workflow التحكم.</p>
+        <a class="button" href="https://github.com/Abbas2487248/Abbas_Saad/actions/workflows/abbas-saad-control.yml" target="_blank" rel="noopener">فتح أدوات التحكم</a>
+      </article>
+      <article class="action-card">
+        <div class="icon">⌁</div><h2>الاتصال بسطح المكتب</h2>
+        <p>افتح رابط noVNC الذي يظهر في ملخص تشغيل Kali Linux بعد اكتمال الإعداد.</p>
+        <a class="button" href="https://github.com/Abbas2487248/Abbas_Saad/actions/workflows/kali-desktop.yml" target="_blank" rel="noopener">العثور على رابط الاتصال</a>
+      </article>
+    </section>
+
+    <section class="info-grid">
+      <div class="info"><span>OPERATING SYSTEM</span><strong>Kali Linux Rolling</strong></div>
+      <div class="info"><span>DESKTOP</span><strong>XFCE4 + noVNC</strong></div>
+      <div class="info"><span>DEVELOPMENT</span><strong>Python 3 · PHP · Git</strong></div>
+      <div class="info"><span>SESSION LIMIT</span><strong>Up to 6 hours</strong></div>
+    </section>
+
+    <aside class="notice">
+      <strong>ملاحظة أمنية وتشغيلية</strong>
+      <p>تسجيل الدخول وإدارة الصلاحيات تتم عبر حساب GitHub. لا تضع أي Token أو كلمة مرور داخل ملفات هذه الصفحة. رابط TryCloudflare مؤقت ويتغير عند إعادة التشغيل، والجلسة تعمل بحد أقصى 6 ساعات.</p>
+    </aside>
+    <footer>© <span id="year"></span> ABBAS SAAD · PERSONAL CLOUD PLATFORM</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
