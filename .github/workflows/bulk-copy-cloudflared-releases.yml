@@ -6,13 +6,15 @@ on:
       batch_size:
         description: "Maximum number of incomplete releases to copy per run"
         required: true
-        default: "5"
+        default: "20"
         type: choice
         options:
           - "1"
           - "2"
           - "3"
           - "5"
+          - "10"
+          - "20"
 
 permissions:
   contents: write
