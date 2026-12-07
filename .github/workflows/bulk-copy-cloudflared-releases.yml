@@ -4,14 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       batch_size:
-        description: "Maximum number of incomplete releases to copy (start with 1 or 2)"
+        description: "Maximum number of incomplete releases to copy per run"
         required: true
-        default: "2"
+        default: "5"
         type: choice
         options:
           - "1"
           - "2"
           - "3"
+          - "5"
 
 permissions:
   contents: write
@@ -60,8 +61,6 @@ jobs:
 
             if gh api "repos/$TARGET_REPO/releases/tags/$TAG" > "$TARGET_JSON" 2>/dev/null; then
               TARGET_COUNT="$(jq '.assets | length' "$TARGET_JSON")"
-              # A release is complete only when every source asset has the same
-              # filename and byte size in the destination. Count alone is unsafe.
               if jq -e --slurpfile target "$TARGET_JSON" '
                 ([.assets[] | {name, size}] | sort_by(.name))
                 ==
