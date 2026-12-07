@@ -2,6 +2,13 @@ name: Build ABBAS SAAD Kali Image
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.dockerignore'
+      - 'docker/kali/**'
+      - 'vendor/noVNC/**'
+      - '.github/workflows/build-kali-image.yml'
   workflow_run:
     workflows: ["Sync noVNC Full Source"]
     types: [completed]
