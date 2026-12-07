@@ -1,0 +1,118 @@
+name: Kali Linux Cloud Desktop
+
+on:
+  workflow_dispatch:
+
+jobs:
+  kali-desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Start Kali container
+        run: |
+          set -euo pipefail
+          docker pull kalilinux/kali-rolling
+          docker run -d --name kali-desktop --shm-size=2g \
+            -p 127.0.0.1:6080:6080 \
+            kalilinux/kali-rolling sleep infinity
+
+      - name: Install Kali desktop and tools
+        run: |
+          set -euo pipefail
+          docker exec kali-desktop bash -lc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              kali-linux-core xfce4 xfce4-terminal \
+              tigervnc-standalone-server novnc websockify \
+              dbus-x11 x11-xserver-utils \
+              firefox-esr \
+              python3 python3-pip python3-venv \
+              php-cli php-curl php-mysql php-mbstring php-xml \
+              git curl wget nano vim unzip zip \
+              nmap sqlmap net-tools procps
+            apt-get clean
+            rm -rf /var/lib/apt/lists/*
+          '
+
+      - name: Configure and start Kali graphical desktop
+        run: |
+          set -euo pipefail
+          docker exec kali-desktop bash -lc '
+            mkdir -p /root/.vnc
+            touch /root/.Xresources /root/.Xauthority
+            cat > /root/.vnc/xstartup <<EOF
+            #!/bin/sh
+            unset SESSION_MANAGER
+            unset DBUS_SESSION_BUS_ADDRESS
+            xrdb /root/.Xresources
+            exec dbus-launch --exit-with-session startxfce4
+            EOF
+            chmod +x /root/.vnc/xstartup
+          '
+
+          docker exec -d kali-desktop bash -lc '
+            tigervncserver :1 -geometry 1280x720 -depth 24 \
+              -localhost yes -SecurityTypes None
+            exec websockify --web=/usr/share/novnc/ 6080 127.0.0.1:5901
+          '
+
+          sleep 10
+          docker exec kali-desktop bash -lc \
+            'curl -fsS http://127.0.0.1:6080/vnc.html -o /dev/null'
+          echo "Kali desktop and noVNC are responding."
+
+      - name: Download Cloudflared from Abbas_Saad release mirror
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 \
+            -o cloudflared \
+            https://github.com/Abbas2487248/Abbas_Saad/releases/download/2026.12.0/cloudflared-linux-amd64
+          chmod +x cloudflared
+          ./cloudflared --version
+
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          set -euo pipefail
+
+          nohup ./cloudflared tunnel \
+            --url http://127.0.0.1:6080 \
+            --no-autoupdate \
+            --logfile /tmp/cloudflared.log \
+            >/tmp/cloudflared.stdout 2>&1 &
+
+          PUBLIC_URL=""
+          for i in $(seq 1 90); do
+            PUBLIC_URL=$(grep -hoE 'https://[-a-z0-9]+\.trycloudflare\.com' \
+              /tmp/cloudflared.log /tmp/cloudflared.stdout 2>/dev/null | head -n 1 || true)
+            if [ -n "$PUBLIC_URL" ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          if [ -z "$PUBLIC_URL" ]; then
+            echo "Cloudflare tunnel did not provide a public URL."
+            cat /tmp/cloudflared.log || true
+            cat /tmp/cloudflared.stdout || true
+            exit 1
+          fi
+
+          DESKTOP_URL="${PUBLIC_URL}/vnc.html?autoconnect=true&resize=remote"
+          {
+            echo "## Kali Linux Cloud Desktop"
+            echo
+            echo "[Open Kali Desktop](${DESKTOP_URL})"
+            echo
+            echo "**Environment:** Kali Linux Rolling + XFCE4"
+            echo
+            echo "**Tools:** Python 3, PHP, Git, Nmap, SQLmap, Firefox ESR"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Kali Desktop URL: ${DESKTOP_URL}"
+
+      - name: Keep desktop alive
+        run: |
+          echo "Kali Linux desktop will remain available for up to 6 hours."
+          sleep 21600
