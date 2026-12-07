@@ -42,13 +42,13 @@ jobs:
           docker exec kali-desktop bash -lc '
             mkdir -p /root/.vnc
             touch /root/.Xresources /root/.Xauthority
-            cat > /root/.vnc/xstartup <<EOF
-            #!/bin/sh
-            unset SESSION_MANAGER
-            unset DBUS_SESSION_BUS_ADDRESS
-            xrdb /root/.Xresources
-            exec dbus-launch --exit-with-session startxfce4
-            EOF
+            printf "%s\\n" \
+              "#!/bin/sh" \
+              "unset SESSION_MANAGER" \
+              "unset DBUS_SESSION_BUS_ADDRESS" \
+              "xrdb /root/.Xresources" \
+              "exec dbus-launch --exit-with-session startxfce4" \
+              > /root/.vnc/xstartup
             chmod +x /root/.vnc/xstartup
           '
 
@@ -76,26 +76,48 @@ jobs:
         run: |
           set -euo pipefail
 
-          nohup ./cloudflared tunnel \
-            --url http://127.0.0.1:6080 \
-            --no-autoupdate \
-            --logfile /tmp/cloudflared.log \
-            >/tmp/cloudflared.stdout 2>&1 &
-
           PUBLIC_URL=""
-          for i in $(seq 1 90); do
-            PUBLIC_URL=$(grep -hoE 'https://[-a-z0-9]+\.trycloudflare\.com' \
-              /tmp/cloudflared.log /tmp/cloudflared.stdout 2>/dev/null | head -n 1 || true)
+          for attempt in 1 2 3 4; do
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${attempt}/4)..."
+            rm -f /tmp/cloudflared.log /tmp/cloudflared.stdout
+
+            nohup ./cloudflared tunnel \
+              --url http://127.0.0.1:6080 \
+              --no-autoupdate \
+              --logfile /tmp/cloudflared.log \
+              >/tmp/cloudflared.stdout 2>&1 &
+
+            TUNNEL_PID=$!
+            for i in $(seq 1 45); do
+              PUBLIC_URL=$(grep -hoE 'https://[-a-z0-9]+\\.trycloudflare\\.com' \
+                /tmp/cloudflared.log /tmp/cloudflared.stdout 2>/dev/null | head -n 1 || true)
+              if [ -n "$PUBLIC_URL" ]; then
+                break
+              fi
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+
             if [ -n "$PUBLIC_URL" ]; then
               break
             fi
-            sleep 2
+
+            echo "Cloudflare did not issue a URL on attempt ${attempt}."
+            cat /tmp/cloudflared.log 2>/dev/null || true
+            cat /tmp/cloudflared.stdout 2>/dev/null || true
+            kill "$TUNNEL_PID" 2>/dev/null || true
+
+            if [ "$attempt" -lt 4 ]; then
+              WAIT_SECONDS=$((attempt * 30))
+              echo "Waiting ${WAIT_SECONDS}s before retrying..."
+              sleep "$WAIT_SECONDS"
+            fi
           done
 
           if [ -z "$PUBLIC_URL" ]; then
-            echo "Cloudflare tunnel did not provide a public URL."
-            cat /tmp/cloudflared.log || true
-            cat /tmp/cloudflared.stdout || true
+            echo "::error::Cloudflare Quick Tunnel could not be provisioned after 4 attempts. Cloudflare may be rate-limiting requests (HTTP 429). Wait before trying again, or configure a named Cloudflare Tunnel."
             exit 1
           fi
 
