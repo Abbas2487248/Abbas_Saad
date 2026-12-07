@@ -46,7 +46,6 @@ jobs:
           while IFS= read -r TAG; do
             [[ -n "$TAG" ]] || continue
 
-            # The newest release was already copied and verified separately.
             if [[ "$TAG" == "2026.12.0" ]]; then
               echo "Already handled separately; skipping $TAG"
               continue
@@ -61,11 +60,17 @@ jobs:
 
             if gh api "repos/$TARGET_REPO/releases/tags/$TAG" > "$TARGET_JSON" 2>/dev/null; then
               TARGET_COUNT="$(jq '.assets | length' "$TARGET_JSON")"
-              if [[ "$TARGET_COUNT" -eq "$SOURCE_COUNT" ]]; then
-                echo "Already complete ($TARGET_COUNT/$SOURCE_COUNT assets): $TAG"
+              # A release is complete only when every source asset has the same
+              # filename and byte size in the destination. Count alone is unsafe.
+              if jq -e --slurpfile target "$TARGET_JSON" '
+                ([.assets[] | {name, size}] | sort_by(.name))
+                ==
+                ([$target[0].assets[] | {name, size}] | sort_by(.name))
+              ' "$META" >/dev/null; then
+                echo "Verified complete ($TARGET_COUNT/$SOURCE_COUNT matching assets): $TAG"
                 continue
               fi
-              echo "Resuming $TAG (target has $TARGET_COUNT/$SOURCE_COUNT assets)"
+              echo "Resuming $TAG (destination assets do not exactly match source)"
             else
               echo "Target release does not exist yet: $TAG"
             fi
@@ -87,21 +92,20 @@ jobs:
               gh release create "$TAG" --repo "$TARGET_REPO" --verify-tag --title "$TITLE" --notes-file "$NOTES" "${FLAGS[@]}"
             fi
 
-            EXISTING="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq '.assets[].name' 2>/dev/null || true)"
-
             while IFS= read -r ASSET; do
               NAME="$(jq -r '.name' <<< "$ASSET")"
               URL="$(jq -r '.browser_download_url' <<< "$ASSET")"
               SIZE="$(jq -r '.size' <<< "$ASSET")"
 
-              if grep -Fxq -- "$NAME" <<< "$EXISTING"; then
-                echo "Already uploaded; skipping: $NAME"
-                continue
-              fi
-
               if [[ "$NAME" == */* || "$NAME" == "." || "$NAME" == ".." ]]; then
                 echo "::error::Unexpected asset filename: $NAME"
                 exit 1
+              fi
+
+              TARGET_ASSET_SIZE="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$NAME\") | .size" 2>/dev/null || true)"
+              if [[ "$TARGET_ASSET_SIZE" == "$SIZE" ]]; then
+                echo "Already present with matching size; skipping: $NAME"
+                continue
               fi
 
               FILE="$WORK/$NAME"
@@ -123,19 +127,27 @@ jobs:
                 fi
               fi
 
-              gh release upload "$TAG" "$FILE" --repo "$TARGET_REPO"
-              EXISTING="$(printf '%s\n%s' "$EXISTING" "$NAME")"
+              if [[ -n "$TARGET_ASSET_SIZE" ]]; then
+                gh release upload "$TAG" "$FILE" --repo "$TARGET_REPO" --clobber
+              else
+                gh release upload "$TAG" "$FILE" --repo "$TARGET_REPO"
+              fi
               rm -f "$FILE"
               echo "Uploaded and verified: $TAG / $NAME"
             done < <(jq -c '.assets[]' "$META")
 
-            TARGET_COUNT="$(gh api "repos/$TARGET_REPO/releases/tags/$TAG" --jq '.assets | length')"
-            if [[ "$TARGET_COUNT" -ne "$SOURCE_COUNT" ]]; then
-              echo "::error::Asset count mismatch for $TAG: source=$SOURCE_COUNT target=$TARGET_COUNT"
+            gh api "repos/$TARGET_REPO/releases/tags/$TAG" > "$TARGET_JSON"
+            if ! jq -e --slurpfile target "$TARGET_JSON" '
+              ([.assets[] | {name, size}] | sort_by(.name))
+              ==
+              ([$target[0].assets[] | {name, size}] | sort_by(.name))
+            ' "$META" >/dev/null; then
+              echo "::error::Final asset names/sizes do not match source for $TAG"
               exit 1
             fi
 
-            echo "SUCCESS: $TAG copied with $TARGET_COUNT/$SOURCE_COUNT assets."
+            TARGET_COUNT="$(jq '.assets | length' "$TARGET_JSON")"
+            echo "SUCCESS: $TAG copied with $TARGET_COUNT/$SOURCE_COUNT matching assets."
             COPIED=$((COPIED + 1))
           done < "$WORK/tags.txt"
 
