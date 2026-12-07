@@ -1,0 +1,48 @@
+name: Build ABBAS SAAD Kali Image
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Sync noVNC Full Source"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify complete noVNC source
+        run: |
+          set -euo pipefail
+          test -f vendor/noVNC/vnc.html
+          test -f vendor/noVNC/LICENSE.txt
+          test -f vendor/noVNC/VERSION
+          echo "Bundled noVNC version: $(cat vendor/noVNC/VERSION)"
+
+      - name: Build and publish project image to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/abbas-saad-kali
+        run: |
+          set -euo pipefail
+          IMAGE="${IMAGE,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker build --pull -t "${IMAGE}:latest" -t "${IMAGE}:${GITHUB_SHA}" .
+          docker push "${IMAGE}:latest"
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          {
+            echo "## ABBAS SAAD Kali image published"
+            echo
+            echo "- Image: \`${IMAGE}:latest\`"
+            echo "- Commit tag: \`${IMAGE}:${GITHUB_SHA}\`"
+            echo "- noVNC: $(cat vendor/noVNC/VERSION)"
+          } >> "$GITHUB_STEP_SUMMARY"
