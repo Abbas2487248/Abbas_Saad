@@ -74,8 +74,11 @@ jobs:
               continue
             fi
 
-            INDEX=$((INDEX + 1))
-            FILE="$WORK/$INDEX-asset"
+            if [[ "$NAME" == */* || "$NAME" == "." || "$NAME" == ".." ]]; then
+              echo "::error::Unexpected asset filename: $NAME"
+              exit 1
+            fi
+            FILE="$WORK/$NAME"
             echo "Downloading $NAME ($SIZE bytes)"
             curl --fail --location --silent --show-error               --retry 5 --retry-all-errors --retry-delay 3               "$URL" --output "$FILE"
 
@@ -94,7 +97,7 @@ jobs:
               fi
             fi
 
-            gh release upload "$TAG" "$FILE#$NAME" --repo "$TARGET_REPO"
+            gh release upload "$TAG" "$FILE" --repo "$TARGET_REPO"
             EXISTING="$(printf '%s\n%s' "$EXISTING" "$NAME")"
             rm -f "$FILE"
             echo "Uploaded and verified size: $NAME"
