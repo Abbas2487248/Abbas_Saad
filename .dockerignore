@@ -14,3 +14,5 @@
 /component-tests/env
 /artifacts
 /vendor
+!/vendor/noVNC/
+!/vendor/noVNC/**
