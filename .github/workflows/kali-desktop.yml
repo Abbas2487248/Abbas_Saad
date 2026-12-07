@@ -89,7 +89,7 @@ jobs:
 
             TUNNEL_PID=$!
             for i in $(seq 1 45); do
-              PUBLIC_URL=$(grep -hoE 'https://[-a-z0-9]+\\.trycloudflare\\.com' \
+              PUBLIC_URL=$(grep -hoE 'https://[-a-z0-9]+\.trycloudflare\.com' \
                 /tmp/cloudflared.log /tmp/cloudflared.stdout 2>/dev/null | head -n 1 || true)
               if [ -n "$PUBLIC_URL" ]; then
                 break
