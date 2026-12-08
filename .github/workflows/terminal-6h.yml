@@ -16,26 +16,29 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Install terminal and tunnel from package repositories
+      - name: Checkout Abbas_Saad source
+        uses: actions/checkout@v4
+
+      - name: Set up Go from this repository's go.mod
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build cloudflared from Abbas_Saad source and install terminal
         run: |
           set -euo pipefail
 
-          sudo add-apt-repository -y universe
+          # Build the tunnel client from the cloudflared source already in this repository.
+          go build -mod=mod -trimpath -o "$RUNNER_TEMP/cloudflared" ./cmd/cloudflared
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+
+          # ttyd is not currently present in this repository, so install it from Ubuntu packages.
           sudo apt-get update
-          sudo apt-get install -y curl ca-certificates ttyd
+          sudo apt-get install -y ttyd curl ca-certificates
 
-          sudo mkdir -p --mode=0755 /usr/share/keyrings
-          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg |
-            sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
-
-          echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' |
-            sudo tee /etc/apt/sources.list.d/cloudflared.list >/dev/null
-
-          sudo apt-get update
-          sudo apt-get install -y cloudflared
-
-          ttyd --version
           cloudflared --version
+          ttyd --version
 
       - name: Start password-protected terminal
         env:
@@ -70,7 +73,7 @@ jobs:
           echo $! > cloudflared.pid
 
           for i in $(seq 1 60); do
-            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' cloudflared.log | head -n 1 || true)
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' cloudflared.log | head -n 1 || true)
 
             if [ -n "$URL" ]; then
               {
