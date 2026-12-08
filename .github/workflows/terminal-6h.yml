@@ -1,0 +1,102 @@
+name: Terminal Cloud 6 Hours
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-cloud-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terminal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout Abbas_Saad
+        uses: actions/checkout@v4
+
+      - name: Install ttyd and Cloudflared
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl
+          curl -fsSL https://github.com/tsl0922/ttyd/releases/latest/download/ttyd.x86_64 -o ttyd
+          chmod +x ttyd
+          sudo install ttyd /usr/local/bin/ttyd
+
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o cloudflared
+          chmod +x cloudflared
+          sudo install cloudflared /usr/local/bin/cloudflared
+
+          ttyd --version
+          cloudflared --version
+
+      - name: Start protected web terminal
+        env:
+          TERMINAL_PASSWORD: ${{ secrets.TERMINAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$TERMINAL_PASSWORD" ]; then
+            echo "::error::Add the TERMINAL_PASSWORD repository secret before running this workflow."
+            exit 1
+          fi
+
+          ttyd --interface 127.0.0.1 --port 7681 --credential "owner:$TERMINAL_PASSWORD" bash &
+          echo $! > ttyd.pid
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:7681/ >/dev/null; then
+              echo "Web terminal started."
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "::error::ttyd did not start."
+          exit 1
+
+      - name: Create Cloudflare Quick Tunnel
+        run: |
+          set -euo pipefail
+
+          cloudflared tunnel --url http://127.0.0.1:7681 --no-autoupdate > cloudflared.log 2>&1 &
+          echo $! > cloudflared.pid
+
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' cloudflared.log | head -n 1 || true)
+            if [ -n "$URL" ]; then
+              {
+                echo "## Abbas_Saad — Cloud Terminal"
+                echo ""
+                echo "Terminal URL: $URL"
+                echo ""
+                echo "Username: owner"
+                echo ""
+                echo "Password: the value saved as the TERMINAL_PASSWORD secret"
+                echo ""
+                echo "Keep this URL private. The terminal is protected by the password above."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "Cloud terminal is ready. Open the URL in the workflow summary."
+              exit 0
+            fi
+
+            if ! kill -0 "$(cat cloudflared.pid)" 2>/dev/null; then
+              cat cloudflared.log
+              echo "::error::Cloudflare Tunnel stopped unexpectedly."
+              exit 1
+            fi
+            sleep 2
+          done
+
+          cat cloudflared.log
+          echo "::error::Could not obtain a Cloudflare Quick Tunnel URL."
+          exit 1
+
+      - name: Keep terminal available
+        run: |
+          echo "Terminal session is running. Maximum runner duration is 6 hours."
+          sleep 21000
